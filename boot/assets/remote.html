@@ -1,0 +1,37 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Mi TV remote</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#0b151d;color:#f4fbff;font:16px/1.45 system-ui}main{max-width:440px;margin:auto;padding:20px}h1{font-size:30px;margin:0}p{color:#b8cdd8}#state{font-size:14px;color:#75e6cb;margin:6px 0 18px}section{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}button,select,input{border:0;border-radius:14px;background:#203645;color:white;font:600 16px system-ui;min-height:49px;width:100%;padding:8px;touch-action:manipulation}button:active{background:#42677a}.a{background:#8aedd2;color:#072f2d}.b{background:#344f60}details{padding:16px;background:#12232d;border-radius:16px}input{font-size:14px;font-weight:400;margin:8px 0}li{margin:8px 0}ol{padding-left:20px}summary{font-weight:700}small{color:#a9beca}</style>
+<main><h1>Mi TV</h1><div id="state" aria-live="polite">Wi-Fi remote</div><details style="margin-bottom:12px"><summary>Spotify TV · search &amp; live radio</summary>
+<form id="find"><input id="song" placeholder="Song or artist" required maxlength="140" aria-label="Song or artist"><button class="a">Search on Spotify TV</button></form>
+<section><button data-station="bollywood">Hindi</button><button data-station="punjabi">Punjabi</button><button data-station="lofi">Lo-fi</button></section>
+<button id="halt">Stop music</button>
+<div id="matches"></div>
+<small>Say “Open Spotify” or “Play” and a title. Say the title and artist for the best match. Live radio works separately.</small></details><details><summary>Ask Jarvis or play a YouTube link</summary>
+<form id="jarvis"><input id="phrase" type="text" maxlength="430" aria-label="Ask Jarvis" placeholder="Ask a question or paste a YouTube link" required><button>Send to Jarvis</button></form>
+<p id="reply" aria-live="polite"></p></details><div id="pad"></div>
+<details><summary>Set up a Siri Shortcut</summary><p>Choose an action and copy its address. For one shortcut with multiple commands, select Voice command.</p><select id="actions"></select><input id="address" readonly aria-label="Shortcut URL" onclick="this.select()"><button id="copy">Copy address</button><ol><li>In Shortcuts, tap +. Name your shortcut something like “Watch my TV”.</li><li id="dictate" hidden>Add <b>Dictate Text</b> first. Set the language to English.</li><li>Add <b>Get Contents of URL</b>, paste the address, and expand the action. Set Method to <b>POST</b>.</li><li id="body" hidden>Set Request Body to JSON. Add a Text field named <b>command</b> and assign the Dictated Text variable.</li><li>Run it once and allow local network access. Then say “Hey Siri” and the shortcut name.</li></ol><p id="examples" hidden>Try “open YouTube”, “volume down”, “home”, “pause”, “play”, “back”, “up”, “select”, “wake” or “sleep”.</p></details><p><small>Keep this link private. Use on trusted home Wi-Fi only. Sleep may disconnect Wi-Fi. Wake requires the board to be online.</small></p></main>
+<script>
+const el=id=>document.getElementById(id),statusLine=el("state"),sel=el("actions"),field=el("address");
+let busy=false;
+async function send(action,label){if(busy)return;busy=true;statusLine.textContent="Sending…";try{const r=await fetch(action,{method:"POST"});statusLine.textContent=r.ok?label+" sent":"Try again"}catch{statusLine.textContent="Check Wi-Fi and TV power"}finally{busy=false}}
+for(const group of ["wake:Wake,home:Home,sleep:Sleep","youtube:YouTube,store:Play Store,settings:Settings",",up:▲,,left:◀,select:OK,right:▶,back:Back,down:▼,mute:Mute","quieter:Vol −,pause:Pause,louder:Vol +,previous:Previous,play:Play,next:Next"]){
+let row=document.createElement("section");for(const item of group.split(",")){if(!item){row.append(document.createElement("span"));continue}let [key,name]=item.split(":"),b=document.createElement("button");b.textContent=name;b.setAttribute("aria-label",key);b.className=["select","youtube"].includes(key)?"a":["louder","quieter","home"].includes(key)?"b":"";b.onclick=()=>send(key,name);row.append(b);sel.add(new Option(name+" · "+key,key))}el("pad").append(row)}
+sel.add(new Option("Voice command","voice"));sel.value="youtube";sel.onchange=()=>{field.value=new URL(sel.value,location.href).href;for(const id of ["body","dictate","examples"])el(id).hidden=sel.value!=="voice"};sel.onchange();el("copy").onclick=()=>{field.focus();field.select();field.setSelectionRange(0,field.value.length);el("copy").textContent=document.execCommand("copy")?"Copied":"Tap the selection and choose Copy"};
+</script>
+<script>
+async function musicRequest(path,data){
+ const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ if(!r.ok)throw Error('Music unavailable');return r
+}
+async function pick(q,index=0){
+ statusLine.textContent='Connecting…';
+ try{statusLine.textContent=await (await musicRequest('pick',{q,index})).text()}catch(e){statusLine.textContent='Cannot start track'}
+}
+el('halt').onclick=async()=>{try{statusLine.textContent=await (await musicRequest('voice',{command:'stop music'})).text()}catch{statusLine.textContent='Check Wi-Fi'}}
+document.querySelectorAll('[data-station]').forEach(b=>b.onclick=()=>pick(b.dataset.station))
+el('find').onsubmit=async e=>{e.preventDefault();const q=el('song').value.trim();if(q)await pick(q)}
+el('jarvis').onsubmit=async e=>{
+ e.preventDefault();const phrase=el('phrase').value.trim(),reply=el('reply');if(!phrase)return;
+ reply.textContent='Working…';
+ try{reply.textContent=await (await musicRequest('voice',{command:phrase})).text()}catch(err){reply.textContent='Command failed. Check Wi-Fi or try saying “Ask” before the question.'}
+}
+</script></html>

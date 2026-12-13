@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="preconnect" href="https://www.youtube.com">
+<link rel="preconnect" href="https://i.ytimg.com" crossorigin>
+<title>YouTube</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: #111;
+    color: #eee;
+    font: 18px sans-serif;
+    display: grid;
+    place-content: center;
+    text-align: center;
+  }
+  #player { width: 480px; height: 270px; margin: auto; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; }
+  #status { margin-top: 12px; max-width: 320px; }
+</style>
+<div id="player"><div id="screen"></div></div>
+<div id="status" aria-live="polite">Loading YouTube…</div>
+<script>
+  let videoId = '__JARVIS_VIDEO_ID__';
+  const initialPosition = __JARVIS_START_SECONDS__;
+  let rendererRestarted = __JARVIS_RENDERER_RESTARTED__;
+  const message = document.getElementById('status');
+  let player;
+  let ready = false;
+  let failed = false;
+  let paused = __JARVIS_WAIT_FOR_AMY__;
+  let lastPosition = initialPosition;
+  let lastAdvance = performance.now();
+  let lastReported = initialPosition;
+  let retryPosition = initialPosition;
+  let retries = 0;
+  let recoveryTimer;
+  let htmlPlaybackError = false;
+  const retryDelays = [700, 2000, 3000, 4500];
+  let parkedVideo = false;
+  let restartBufferedVideo = false;
+
+  // Load the embed without autoplay while the announcement is pending.
+  const iframe = document.createElement('iframe');
+  iframe.id = 'screen';
+  iframe.title = 'YouTube video';
+  iframe.allow = 'autoplay; encrypted-media; picture-in-picture';
+  if (paused) {
+    iframe.style.pointerEvents = 'none';
+    iframe.tabIndex = -1;
+  }
+  iframe.src = 'https://www.youtube.com/embed/' + videoId
+    + '?enablejsapi=1&autoplay=0&playsinline=1&origin='
+    + encodeURIComponent('https://local.mitv.voice') + '&start=' + initialPosition;
+  document.getElementById('screen').replaceWith(iframe);
+
+  function onYouTubeIframeAPIReady() {
+    player = new YT.Player('screen', {
+      videoId,
+      playerVars: { autoplay: 0, playsinline: 1, origin: 'https://local.mitv.voice' },
+      events: {
+        onReady(event) {
+          ready = true;
+          console.log('Jarvis video ready');
+          if (!paused) event.target.playVideo();
+        },
+        onStateChange(event) {
+          if (event.data === YT.PlayerState.BUFFERING) {
+            message.textContent = 'Buffering YouTube…';
+            console.log('Jarvis video buffering');
+          } else if (event.data === YT.PlayerState.PLAYING) {
+            message.textContent = '';
+            console.log('Jarvis video playing');
+          } else if (event.data === YT.PlayerState.ENDED) {
+            clearTimeout(recoveryTimer);
+            recoveryTimer = undefined;
+            message.textContent = 'Video ended.';
+            console.log('Jarvis video ended');
+          } else if (event.data === YT.PlayerState.PAUSED) {
+            message.textContent = '';
+          }
+        },
+        onPlaybackQualityChange(event) {
+          console.log('Jarvis video quality ' + event.data);
+        },
+        onError(event) {
+          console.log('Jarvis video error ' + event.data);
+          clearTimeout(recoveryTimer);
+          recoveryTimer = undefined;
+          htmlPlaybackError = event.data === 5;
+          failed = true;
+          if (htmlPlaybackError && !paused) {
+            scheduleRecovery(true);
+            return;
+          }
+          message.textContent = 'YouTube could not play this video (' + event.data + ').';
+        }
+      }
+    });
+  }
+
+  function cueJarvisVideo(id, waitForAmy) {
+    clearTimeout(recoveryTimer);
+    recoveryTimer = undefined;
+    htmlPlaybackError = false;
+    rendererRestarted = false;
+    restartBufferedVideo = parkedVideo && id === videoId;
+    parkedVideo = false;
+    videoId = id;
+    paused = waitForAmy;
+    failed = false;
+    lastPosition = 0;
+    lastReported = 0;
+    retryPosition = 0;
+    retries = 0;
+    lastAdvance = performance.now();
+    message.textContent = 'Loading YouTube…';
+    if (waitForAmy) {
+      iframe.style.pointerEvents = 'none';
+      iframe.tabIndex = -1;
+      if (!restartBufferedVideo) player.cueVideoById(id);
+    } else {
+      if (restartBufferedVideo) controlVideo(true);
+      else player.loadVideoById(id);
+    }
+  }
+
+  function controlVideo(play) {
+    paused = !play;
+    iframe.style.pointerEvents = '';
+    iframe.removeAttribute('tabindex');
+    retries = 0;
+    lastAdvance = performance.now();
+    clearTimeout(recoveryTimer);
+    recoveryTimer = undefined;
+    if (!ready) return;
+    if (htmlPlaybackError && play) {
+      scheduleRecovery(true);
+      return;
+    }
+    if (failed) return;
+    if (play) {
+      if (restartBufferedVideo) {
+        restartBufferedVideo = false;
+        player.seekTo(0, true);
+      }
+      player.playVideo();
+    }
+    else player.pauseVideo();
+  }
+
+  function parkJarvisVideo() {
+    clearTimeout(recoveryTimer);
+    recoveryTimer = undefined;
+    paused = true;
+    iframe.style.pointerEvents = 'none';
+    iframe.tabIndex = -1;
+    parkedVideo = !failed && (player.getPlayerState() === YT.PlayerState.PLAYING
+      || player.getPlayerState() === YT.PlayerState.PAUSED);
+    restartBufferedVideo = false;
+    if (parkedVideo) player.pauseVideo();
+    else player.stopVideo();
+  }
+
+  function pauseJarvisForVoice() {
+    if (paused || !ready) return false;
+    const state = player.getPlayerState();
+    const wasPlaying = state === YT.PlayerState.PLAYING || state === YT.PlayerState.BUFFERING
+      || recoveryTimer !== undefined;
+    if (wasPlaying) controlVideo(false);
+    return wasPlaying;
+  }
+
+  function scheduleRecovery(reload) {
+    if (recoveryTimer !== undefined || paused) return;
+    if (retries >= retryDelays.length) {
+      message.textContent = 'YouTube stopped. Try Resume to reconnect.';
+      return;
+    }
+    message.textContent = 'Reconnecting to YouTube…';
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = undefined;
+      if (paused) return;
+      const position = lastPosition;
+      retries++;
+      // Cross a stuck segment only after retries at the original point.
+      const skip = position > 0 ? (retries === 3 ? 4 : retries === 4 ? 12 : 0) : 0;
+      const duration = player.getDuration();
+      const target = skip > 0 && (!duration || position + skip < duration)
+        ? position + skip : Math.max(0, position - 1);
+      retryPosition = skip > 0 ? target : position;
+      lastAdvance = performance.now();
+      failed = false;
+      console.log('Jarvis video recovering ' + Math.round(skip > 0 ? target : position));
+      if (retries === 3 && !rendererRestarted) {
+        failed = true;
+        console.log('Jarvis video restart renderer ' + Math.floor(target));
+      } else if (!reload && retries === 1 && position > 0) {
+        player.seekTo(position, true);
+        player.playVideo();
+      } else {
+        player.loadVideoById({ videoId, startSeconds: target });
+      }
+    }, retryDelays[retries]);
+  }
+
+  setInterval(() => {
+    if (!ready || failed || paused) return;
+    const state = player.getPlayerState();
+    const position = player.getCurrentTime();
+    const now = performance.now();
+    if (state === YT.PlayerState.ENDED || state === YT.PlayerState.PAUSED) {
+      if (retries === 0 || position > lastPosition) lastPosition = position;
+      lastAdvance = now;
+      return;
+    }
+    if (state === YT.PlayerState.PLAYING && (position - lastPosition >= 0.25 || (position > 0 && retries === 0 && lastPosition - position > 2))) {
+      lastPosition = position;
+      lastAdvance = now;
+      htmlPlaybackError = false;
+      if (position - retryPosition >= 15) {
+        retries = 0;
+      }
+      if (position - lastReported >= 10) {
+        lastReported = position;
+        console.log('Jarvis video progress ' + Math.round(position));
+      }
+      return;
+    }
+    const timeout = lastPosition > 0 ? 12000 : 25000;
+    if (now - lastAdvance < timeout) return;
+    scheduleRecovery(htmlPlaybackError);
+  }, 1500);
+</script>
+<script src="https://www.youtube.com/iframe_api" async onerror="document.getElementById('status').textContent='YouTube could not load. Try opening the video again.'"></script>
+</html>
